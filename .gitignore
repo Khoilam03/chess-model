@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Large generated files: datasets, game dumps, checkpoints, run outputs
+data/
+runs/
+*.pgn
+*.pgn.zst
+*.npz
+*.pt
+*.pt.tmp
