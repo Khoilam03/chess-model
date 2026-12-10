@@ -70,6 +70,23 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
         if cfg["teacher_nodes"]:
             teacher = StockfishPlayer(cfg["sf_path"], 0, None, cfg["sf_engines"], nodes=cfg["teacher_nodes"])
 
+    from .live import LiveWriter, game_snapshot
+
+    live = LiveWriter(f"train_w{worker_id:02d}")
+    sf_name = "Stockfish 19" if vs_stockfish else "ChessNet"
+
+    def live_games():
+        snaps = []
+        for g in games[:3]:  # three boards per worker
+            bot_white = g.bot is None or g.bot == chess.WHITE
+            bot_black = g.bot is None or g.bot == chess.BLACK
+            snaps.append(game_snapshot(
+                g.board, "ChessNet" if bot_white else sf_name, "ChessNet" if bot_black else sf_name,
+                eval_white=g.eval, label=f"training, worker {worker_id + 1}",
+                white_rating=None if bot_white else cfg.get("sf_elo"),
+                black_rating=None if bot_black else cfg.get("sf_elo")))
+        return snaps
+
     packed_out, idx_out, prob_out, result_out = [], [], [], []
     games_out = []
     stats = {"games": 0, "white": 0, "black": 0, "draw": 0, "plies": 0, "resigned": 0, "false_resign_checks": 0,
@@ -117,7 +134,7 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
     while started < num_games or games:
         while len(games) < cfg["parallel_games"] and started < num_games:
             bot = (chess.WHITE if started % 2 == 0 else chess.BLACK) if vs_stockfish else None
-            games.append(SimpleNamespace(board=chess.Board(), root=None, records=[], uci=[], bot=bot,
+            games.append(SimpleNamespace(board=chess.Board(), root=None, records=[], uci=[], bot=bot, eval=None,
                                          may_resign=rng.random() >= cfg["no_resign_frac"]))
             started += 1
         bot_turn = [g for g in games if g.bot is None or g.board.turn == g.bot]
@@ -147,6 +164,8 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
 
                 temperature = cfg["temperature"] if board.ply() < cfg["temp_plies"] else 0.0
                 i = choose_move(root, temperature, rng)
+                q = root.q(i) if root.N[i] > 0 else root.v
+                g.eval = q if board.turn == chess.WHITE else -q
                 g.root = root.children[i]
                 if after_move(g, root.moves[i]):
                     still_playing.append(g)
@@ -165,6 +184,7 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
                 if after_move(g, move):
                     still_playing.append(g)
         games = still_playing
+        live.update(live_games)
 
         if time.time() - last > 60:
             last = time.time()
@@ -173,6 +193,7 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
             print(f"  [worker {worker_id}] {stats['games']}/{num_games} games, {len(result_out):,} positions, "
                   f"{mcts.evaluations / (last - t0):,.0f} evals/s{extra}", flush=True)
 
+    live.close()
     if sf:
         sf.close()
     if teacher:

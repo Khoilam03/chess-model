@@ -85,6 +85,8 @@ class StockfishPlayer:
                 e.configure({"UCI_LimitStrength": True, "UCI_Elo": elo})
         version = self.engines[0].id.get("name", "Stockfish")
         self.name = f"{version} ({elo})" if elo else version
+        self.elo = elo or None
+        self.version = version
         self.limit = chess.engine.Limit(nodes=nodes) if nodes else chess.engine.Limit(time=movetime)
         self.pool = ThreadPoolExecutor(len(self.engines))
 
@@ -173,6 +175,18 @@ def run_match(a, b, games=20, sims=200, seed=0, verbose=True, opening_plies=2, r
 
     wins = draws = losses = 0
     finished = []
+    from .live import LiveWriter, game_snapshot
+
+    live = LiveWriter("match")
+    evals = {}
+
+    def live_games():
+        short = lambda p: getattr(p, "version", label[id(p)])  # rating shows in its own badge
+        return [game_snapshot(g["board"], short(g["white"]), short(g["black"]), evals.get(g["id"]),
+                              label=f"match game {g['id'] + 1} of {games}",
+                              white_rating=getattr(g["white"], "elo", None),
+                              black_rating=getattr(g["black"], "elo", None)) for g in active[:12]]
+
     while active:
         groups = {}
         for g in active:
@@ -182,6 +196,8 @@ def run_match(a, b, games=20, sims=200, seed=0, verbose=True, opening_plies=2, r
             moves = player.choose([g["board"] for g in group], [g["id"] for g in group])
             info = getattr(player, "info", {})
             for g, move in zip(group, moves):
+                if isinstance(player, ModelPlayer) and g["id"] in info:
+                    evals[g["id"]] = info[g["id"]]["eval_white"]
                 if record:
                     meta = info.get(g["id"])
                     last = g["log"][-1]["eval_white"] if g["log"] else 0.0
@@ -220,6 +236,8 @@ def run_match(a, b, games=20, sims=200, seed=0, verbose=True, opening_plies=2, r
                 print(f"game {g['id'] + 1}: {'A' if a_white else 'B'} white, result {res} "
                       f"({g['board'].ply()} plies)", flush=True)
         active = still
+        live.update(live_games)
+    live.close()
     pa.close()
     pb.close()
     total = wins + draws + losses
