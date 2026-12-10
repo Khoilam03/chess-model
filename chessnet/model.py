@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .encoding import NUM_MOVES, NUM_PLANES
+from .encoding import NUM_MOVES, NUM_PACKED, NUM_PLANES
 
 
 def unpack(packed):
@@ -90,12 +90,71 @@ def autocast(device):
     return torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=device.type == "cuda")
 
 
+class Evaluator:
+    """Fast batched inference for search: bfloat16 weights, channels-last layout,
+    and one CUDA graph per batch-size bucket. Graphs remove the per-layer kernel
+    launch cost that otherwise dominates small batches (about 3x faster at 64).
+
+    Call with a (B, 14) uint64 numpy array; returns (policy logits, value) as
+    numpy arrays, value = P(win) - P(loss) for the side to move.
+    """
+
+    BUCKETS = (16, 32, 64, 128, 256, 512, 1024)
+
+    def __init__(self, model, device):
+        self.device = device
+        self.cuda = device.type == "cuda"
+        self.model = ChessNet(**model.config).to(device)
+        self.model.load_state_dict(model.state_dict())
+        self.model.eval()
+        if self.cuda:
+            self.model = self.model.to(torch.bfloat16).to(memory_format=torch.channels_last)
+        self.graphs = {}
+
+    def _forward(self, packed):
+        planes = unpack(packed)
+        if self.cuda:
+            planes = planes.to(torch.bfloat16).contiguous(memory_format=torch.channels_last)
+        logits, wdl = self.model(planes)
+        p = torch.softmax(wdl.float(), 1)
+        return logits.float(), p[:, 2] - p[:, 0]
+
+    def _graph(self, bucket):
+        if bucket not in self.graphs:
+            static_in = torch.zeros(bucket, NUM_PACKED, dtype=torch.int64, device=self.device)
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            with torch.no_grad(), torch.cuda.stream(stream):
+                for _ in range(3):
+                    self._forward(static_in)
+            torch.cuda.current_stream().wait_stream(stream)
+            graph = torch.cuda.CUDAGraph()
+            with torch.no_grad(), torch.cuda.graph(graph):
+                static_out = self._forward(static_in)
+            self.graphs[bucket] = (graph, static_in, static_out)
+        return self.graphs[bucket]
+
+    @torch.no_grad()
+    def __call__(self, packed_np):
+        n = len(packed_np)
+        x = torch.from_numpy(np.ascontiguousarray(packed_np).view(np.int64))
+        if not self.cuda or n > self.BUCKETS[-1]:
+            logits, value = self._forward(x.to(self.device))
+            return logits.cpu().numpy(), value.cpu().numpy()
+        bucket = next(b for b in self.BUCKETS if b >= n)
+        graph, static_in, (logits, value) = self._graph(bucket)
+        static_in[:n].copy_(x)
+        graph.replay()
+        return logits[:n].cpu().numpy(), value[:n].cpu().numpy()
+
+
 def compute_loss(model, packed, result, move=None, pol_idx=None, pol_prob=None, value_weight=1.0):
     """Policy cross-entropy (hard target `move`, or soft target given as padded
     index/probability pairs) plus WDL cross-entropy. `result` is -1/0/1 for the
     side to move. Returns (loss, stats dict)."""
+    planes = unpack(packed).contiguous(memory_format=torch.channels_last)
     with autocast(packed.device):
-        logits, wdl = model(unpack(packed))
+        logits, wdl = model(planes)
     logits, wdl = logits.float(), wdl.float()
     if move is not None:
         policy_loss = F.cross_entropy(logits, move)

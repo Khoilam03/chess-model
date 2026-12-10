@@ -1,0 +1,6 @@
+# Install torch first with CUDA wheels:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+chess>=1.10
+numpy
+zstandard
+torch
