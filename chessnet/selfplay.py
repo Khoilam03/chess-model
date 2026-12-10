@@ -253,9 +253,16 @@ def main():
                       for w in range(args.workers)]
         jobs = [(w, latest, n, os.path.join(run_dir, "data", f"gen_{gen:05d}_w{w:02d}.npz"), cfg,
                  args.seed * 100003 + gen * 101 + w) for w, n in enumerate(per_worker) if n > 0]
-        print(f"generation {gen}: playing {args.games} games with {len(jobs)} workers", flush=True)
-        with ctx.Pool(len(jobs)) as pool:
-            results = pool.starmap(play_games, jobs)
+        if all(os.path.exists(job[3]) for job in jobs):
+            # Games for this generation finished before an interruption: train on them.
+            print(f"generation {gen}: reusing {len(jobs)} finished game files", flush=True)
+            positions = sum(len(np.load(job[3])["result"]) for job in jobs)
+            results = [{"games": args.games, "white": 0, "black": 0, "draw": 0, "plies": 0, "resigned": 0,
+                        "false_resign_checks": 0, "positions": positions}]
+        else:
+            print(f"generation {gen}: playing {args.games} games with {len(jobs)} workers", flush=True)
+            with ctx.Pool(len(jobs)) as pool:
+                results = pool.starmap(play_games, jobs)
         play = {k: sum(r[k] for r in results) for k in results[0] if k != "seconds"}
         play_time = time.time() - t0
         print(f"  played {play['games']} games ({play['white']} white / {play['draw']} draw / {play['black']} black, "
