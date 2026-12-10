@@ -19,6 +19,7 @@ import math
 import os
 import time
 
+from . import BOT_NAME
 from .arena import run_match
 
 
@@ -53,7 +54,7 @@ def main():
     ap.add_argument("--sims", type=int, default=400, help="search simulations per move for the bot")
     ap.add_argument("--stockfish-time", type=float, default=1.0, help="seconds per Stockfish move")
     ap.add_argument("--stockfish-engines", type=int, default=8, help="Stockfish processes run in parallel")
-    ap.add_argument("--name", default="ChessNet", help="the bot's name in recorded games")
+    ap.add_argument("--name", default=BOT_NAME, help="the bot's name in recorded games")
     ap.add_argument("--out", default="runs/rating.json", help="results and all games, as JSON")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()

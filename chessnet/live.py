@@ -54,7 +54,7 @@ def game_snapshot(board, white, black, eval_white=None, label="", white_rating=N
 
 PAGE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ChessNet live</title>
+<title>khoifriend live</title>
 <style>
 :root{--bg:#1d1813;--panel:#27211b;--line:#3d342b;--ink:#f3ece2;--mute:#b9ab98;--light:#ecd8b4;--dark:#a26f47;--hi:#f2c94c;--white:#fbf7f0;--black:#14110e}
 *{box-sizing:border-box;min-width:0}
@@ -76,7 +76,7 @@ h1{font-size:30px;line-height:1.1;margin:0 0 4px}
 .meta{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:6px;font-variant-numeric:tabular-nums}
 .empty{color:var(--mute);padding:40px 0}
 </style></head><body>
-<h1>Games in progress</h1>
+<h1>khoifriend: games in progress</h1>
 <p id="status">Connecting...</p>
 <div id="grid"></div>
 <script>

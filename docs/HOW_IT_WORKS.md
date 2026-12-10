@@ -1,4 +1,6 @@
-# How ChessNet learns chess
+# How khoifriend learns chess
+
+khoifriend is the bot's name; its code lives in the `chessnet` Python package.
 
 This document explains, step by step, how this project turns a neural network that
 knows nothing into a chess player. Every number below is the actual setting used in
@@ -114,7 +116,7 @@ illegal entries are simply ignored and the legal ones are renormalised to sum to
 
 ## 3. The neural network
 
-*Code: `ChessNet` in `chessnet/model.py`*
+*Code: the `ChessNet` class in `chessnet/model.py`*
 
 ```
 20 input planes (8×8)

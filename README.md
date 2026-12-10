@@ -1,6 +1,7 @@
 # chess-model
 
-A chess engine that learns in two stages on one consumer GPU:
+**khoifriend** is a chess engine that learns in two stages on one consumer GPU
+(the code is the `chessnet` package):
 
 1. **Supervised pretraining** on strong human games from the Lichess database: the
    network learns to predict the move played and the game result.

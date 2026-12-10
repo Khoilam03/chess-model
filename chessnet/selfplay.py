@@ -73,7 +73,9 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
     from .live import LiveWriter, game_snapshot
 
     live = LiveWriter(f"train_w{worker_id:02d}")
-    sf_name = "Stockfish 19" if vs_stockfish else "ChessNet"
+    from . import BOT_NAME
+
+    sf_name = "Stockfish 19" if vs_stockfish else BOT_NAME
 
     def live_games():
         snaps = []
@@ -81,7 +83,7 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
             bot_white = g.bot is None or g.bot == chess.WHITE
             bot_black = g.bot is None or g.bot == chess.BLACK
             snaps.append(game_snapshot(
-                g.board, "ChessNet" if bot_white else sf_name, "ChessNet" if bot_black else sf_name,
+                g.board, BOT_NAME if bot_white else sf_name, BOT_NAME if bot_black else sf_name,
                 eval_white=g.eval, label=f"training, worker {worker_id + 1}",
                 white_rating=None if bot_white else cfg.get("sf_elo"),
                 black_rating=None if bot_black else cfg.get("sf_elo")))

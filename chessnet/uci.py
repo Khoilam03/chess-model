@@ -10,6 +10,7 @@ import sys
 import chess
 import numpy as np
 
+from . import BOT_NAME
 from .mcts import MCTS, choose_move, value_to_cp
 from .model import get_device, load_checkpoint
 
@@ -32,7 +33,7 @@ def main():
             continue
         cmd = parts[0]
         if cmd == "uci":
-            send("id name ChessNet")
+            send(f"id name {BOT_NAME}")
             send("id author chess-model")
             send(f"option name Playouts type spin default {playouts} min 1 max 100000")
             send("uciok")
