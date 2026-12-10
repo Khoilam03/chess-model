@@ -67,6 +67,31 @@ against the starting network (logged in `runs/selfplay/log.jsonl`).
 - If the GPU is not busy, use more workers. If the CPU is the limit, use fewer
   workers with more `--parallel-games` each.
 
+### Training against Stockfish instead
+
+```
+python -m chessnet.selfplay --run runs/selfplay --sup-data data/supervised --opponent stockfish ^
+    --stockfish-path tools/stockfish_dl/stockfish/stockfish-windows-x86-64-universal.exe --stockfish-elo 1800
+```
+
+The bot plays half its games as White and half as Black against Stockfish limited to
+a rating (`UCI_Elo`). After each round the level goes up 100 if the bot scored over
+60%, down 100 under 40%, so the games stay competitive. The bot's own moves are
+recorded with its search results as before. In Stockfish's positions, a full-strength
+Stockfish (`--teacher-nodes`) picks the move the network learns. Every game is saved
+as `runs/selfplay/data/gen_*_games.json`. `scripts/run_pipeline.cmd` uses this mode and
+downloads Stockfish 19 if needed.
+
+### Rating against Stockfish
+
+```
+python -m chessnet.rate runs/selfplay/latest.pt --stockfish-path <stockfish.exe>
+```
+
+This plays 16 games at each of several Stockfish levels and fits the rating that best
+explains the results, with a 95% interval. Stockfish's levels are calibrated against
+other engines, so this is an engine-scale rating, not a Lichess or FIDE rating.
+
 ## 4. Test it
 
 ```

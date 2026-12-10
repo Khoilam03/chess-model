@@ -1,5 +1,5 @@
 @echo off
-rem Full pipeline: download games -> encode -> supervised training -> self-play.
+rem Full pipeline: download games -> encode -> supervised training -> training games against Stockfish.
 rem Safe to stop (close the window) and rerun: each step resumes or is skipped when done.
 rem Progress: runs\pipeline.log, plus one log per step in runs\.
 setlocal
@@ -7,6 +7,9 @@ cd /d "%~dp0.."
 set PY=C:\Users\khoil\anaconda3\envs\chess\python.exe
 set PYTHONUNBUFFERED=1
 set MONTH=2019-01
+rem Stockfish level for the first round against it; later rounds adjust it automatically.
+set SF_START=1800
+set SF=tools\stockfish_dl\stockfish\stockfish-windows-x86-64-universal.exe
 set PGN=data\pgn\lichess_%MONTH%.pgn.zst
 if not exist data\pgn mkdir data\pgn
 if not exist runs mkdir runs
@@ -29,9 +32,16 @@ if not exist runs\supervised\model.pt (
   "%PY%" -m chessnet.train_supervised --data data\supervised --out runs\supervised --epochs 2 --resume >> runs\train_supervised.log 2>&1 || goto :fail
 )
 
-call :log "self-play (see runs\selfplay.log); runs until this window is closed"
-"%PY%" -m chessnet.selfplay --init runs\supervised\model.pt --run runs\selfplay --sup-data data\supervised >> runs\selfplay.log 2>&1 || goto :fail
-call :log "self-play finished all generations"
+if not exist %SF% (
+  call :log "downloading Stockfish 19"
+  if not exist tools\stockfish_dl mkdir tools\stockfish_dl
+  curl.exe -sSfL -o tools\stockfish_dl\sf.zip https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip || goto :fail
+  tar -xf tools\stockfish_dl\sf.zip -C tools\stockfish_dl || goto :fail
+)
+
+call :log "training games against Stockfish (see runs\selfplay.log); runs until this window is closed"
+"%PY%" -m chessnet.selfplay --init runs\supervised\model.pt --run runs\selfplay --sup-data data\supervised --opponent stockfish --stockfish-path %SF% --stockfish-elo %SF_START% >> runs\selfplay.log 2>&1 || goto :fail
+call :log "training finished all generations"
 exit /b 0
 
 :fail

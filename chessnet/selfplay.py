@@ -30,8 +30,8 @@ import chess
 import numpy as np
 import torch
 
-from .encoding import encode_board, pack_array
-from .mcts import MCTS, choose_move
+from .encoding import encode_board, move_to_index, pack_array
+from .mcts import MCTS, advance, choose_move
 from .model import compute_loss, get_device, load_checkpoint, save_checkpoint, to_device_packed
 
 TOP_K = 64  # visit distributions are stored as the K most visited moves
@@ -48,15 +48,32 @@ def game_result(board):
 
 
 def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
-    """Worker process: play `num_games` self-play games and save the training records."""
+    """Worker process: play `num_games` games and save the training records.
+
+    With cfg["opponent"] == "stockfish", the bot plays half its games as White and
+    half as Black against Stockfish limited to cfg["sf_elo"]. Positions where
+    Stockfish moves are recorded with the move a full-strength Stockfish picks
+    (cfg["teacher_nodes"] nodes) as a one-hot policy target. Every game's moves
+    are also saved next to the records, as <out>_games.json, for viewing.
+    """
     torch.set_num_threads(1)
     device = get_device()
     model, _ = load_checkpoint(checkpoint, device)
     rng = np.random.default_rng(seed)
     mcts = MCTS(model, device, rng=rng)
+    vs_stockfish = cfg.get("opponent") == "stockfish"
+    sf = teacher = None
+    if vs_stockfish:
+        from .arena import StockfishPlayer  # arena imports this module, so import late
+
+        sf = StockfishPlayer(cfg["sf_path"], cfg["sf_elo"], cfg["sf_time"], cfg["sf_engines"])
+        if cfg["teacher_nodes"]:
+            teacher = StockfishPlayer(cfg["sf_path"], 0, None, cfg["sf_engines"], nodes=cfg["teacher_nodes"])
 
     packed_out, idx_out, prob_out, result_out = [], [], [], []
-    stats = {"games": 0, "white": 0, "black": 0, "draw": 0, "plies": 0, "resigned": 0, "false_resign_checks": 0}
+    games_out = []
+    stats = {"games": 0, "white": 0, "black": 0, "draw": 0, "plies": 0, "resigned": 0, "false_resign_checks": 0,
+             "bot_wins": 0, "bot_draws": 0, "bot_losses": 0, "teacher_positions": 0}
     started = 0
     games = []
     t0 = last = time.time()
@@ -66,56 +83,102 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
         stats["plies"] += g.board.ply()
         stats["white" if white_result > 0 else "black" if white_result < 0 else "draw"] += 1
         stats["resigned"] += int(resigned)
+        if g.bot is not None:
+            bot_score = white_result if g.bot == chess.WHITE else -white_result
+            stats["bot_wins" if bot_score > 0 else "bot_losses" if bot_score < 0 else "bot_draws"] += 1
         for enc, pidx, pprob, turn in g.records:
             packed_out.append(enc)
             idx_out.append(pidx)
             prob_out.append(pprob)
             result_out.append(white_result if turn == chess.WHITE else -white_result)
+        games_out.append({"bot": None if g.bot is None else ("white" if g.bot == chess.WHITE else "black"),
+                          "sf_elo": cfg.get("sf_elo") if vs_stockfish else None,
+                          "result": "1-0" if white_result > 0 else "0-1" if white_result < 0 else "1/2-1/2",
+                          "resigned": resigned, "moves": g.uci})
+
+    def after_move(g, move):
+        """Push a move; return True if the game is still going."""
+        g.board.push(move)
+        g.uci.append(move.uci())
+        result = game_result(g.board)
+        if result is None and g.board.ply() >= cfg["max_plies"]:
+            result = 0
+        if result is not None:
+            finish(g, result)
+            return False
+        return True
+
+    def one_hot(index):
+        pidx = np.zeros(TOP_K, np.int16)
+        pprob = np.zeros(TOP_K, np.float16)
+        pidx[0], pprob[0] = index, 1.0
+        return pidx, pprob
 
     while started < num_games or games:
         while len(games) < cfg["parallel_games"] and started < num_games:
-            games.append(SimpleNamespace(board=chess.Board(), root=None, records=[],
+            bot = (chess.WHITE if started % 2 == 0 else chess.BLACK) if vs_stockfish else None
+            games.append(SimpleNamespace(board=chess.Board(), root=None, records=[], uci=[], bot=bot,
                                          may_resign=rng.random() >= cfg["no_resign_frac"]))
             started += 1
-        full = [rng.random() < cfg["full_prob"] for _ in games]
-        sims = [cfg["sims"] if f else cfg["fast_sims"] for f in full]
-        roots = mcts.search([g.board for g in games], [g.root for g in games], sims, noise=full)
-
+        bot_turn = [g for g in games if g.bot is None or g.board.turn == g.bot]
+        sf_turn = [g for g in games if g.bot is not None and g.board.turn != g.bot]
         still_playing = []
-        for g, root, is_full in zip(games, roots, full):
-            board = g.board
-            if is_full and root.N.sum() > 0:
-                order = np.argsort(-root.N)[:TOP_K]
-                order = order[root.N[order] > 0]
-                pidx = np.zeros(TOP_K, np.int16)
-                pprob = np.zeros(TOP_K, np.float16)
-                pidx[: len(order)] = root.idx[order]
-                pprob[: len(order)] = root.N[order] / root.N[order].sum()
-                g.records.append((encode_board(board), pidx, pprob, board.turn))
 
-            best = int(np.argmax(root.N)) if root.N.sum() > 0 else 0
-            if g.may_resign and root.N[best] > 0 and root.q(best) < cfg["resign"]:
-                finish(g, -1 if board.turn == chess.WHITE else 1, resigned=True)
-                continue
+        # --- the bot's moves: search, record, play ---
+        if bot_turn:
+            full = [rng.random() < cfg["full_prob"] for _ in bot_turn]
+            sims = [cfg["sims"] if f else cfg["fast_sims"] for f in full]
+            roots = mcts.search([g.board for g in bot_turn], [g.root for g in bot_turn], sims, noise=full)
+            for g, root, is_full in zip(bot_turn, roots, full):
+                board = g.board
+                if is_full and root.N.sum() > 0:
+                    order = np.argsort(-root.N)[:TOP_K]
+                    order = order[root.N[order] > 0]
+                    pidx = np.zeros(TOP_K, np.int16)
+                    pprob = np.zeros(TOP_K, np.float16)
+                    pidx[: len(order)] = root.idx[order]
+                    pprob[: len(order)] = root.N[order] / root.N[order].sum()
+                    g.records.append((encode_board(board), pidx, pprob, board.turn))
 
-            temperature = cfg["temperature"] if board.ply() < cfg["temp_plies"] else 0.0
-            i = choose_move(root, temperature, rng)
-            board.push(root.moves[i])
-            g.root = root.children[i]
-            result = game_result(board)
-            if result is None and board.ply() >= cfg["max_plies"]:
-                result = 0
-            if result is not None:
-                finish(g, result)
-            else:
-                still_playing.append(g)
+                best = int(np.argmax(root.N)) if root.N.sum() > 0 else 0
+                if g.may_resign and root.N[best] > 0 and root.q(best) < cfg["resign"]:
+                    finish(g, -1 if board.turn == chess.WHITE else 1, resigned=True)
+                    continue
+
+                temperature = cfg["temperature"] if board.ply() < cfg["temp_plies"] else 0.0
+                i = choose_move(root, temperature, rng)
+                g.root = root.children[i]
+                if after_move(g, root.moves[i]):
+                    still_playing.append(g)
+
+        # --- Stockfish's moves: optional teacher target, then the limited engine plays ---
+        if sf_turn:
+            boards = [g.board for g in sf_turn]
+            targets = teacher.choose(boards, None) if teacher else [None] * len(boards)
+            moves = sf.choose(boards, None)
+            for g, move, target in zip(sf_turn, moves, targets):
+                if target is not None:
+                    g.records.append((encode_board(g.board), *one_hot(move_to_index(target, g.board.turn)),
+                                      g.board.turn))
+                    stats["teacher_positions"] += 1
+                g.root = advance(g.root, move)
+                if after_move(g, move):
+                    still_playing.append(g)
         games = still_playing
 
         if time.time() - last > 60:
             last = time.time()
+            extra = (f", bot {stats['bot_wins']}W {stats['bot_draws']}D {stats['bot_losses']}L vs Stockfish "
+                     f"{cfg['sf_elo']}" if vs_stockfish else "")
             print(f"  [worker {worker_id}] {stats['games']}/{num_games} games, {len(result_out):,} positions, "
-                  f"{mcts.evaluations / (last - t0):,.0f} evals/s", flush=True)
+                  f"{mcts.evaluations / (last - t0):,.0f} evals/s{extra}", flush=True)
 
+    if sf:
+        sf.close()
+    if teacher:
+        teacher.close()
+    with open(out_path.replace(".npz", "_games.json"), "w") as f:
+        json.dump(games_out, f)
     np.savez(out_path, packed=pack_array(packed_out), pol_idx=np.array(idx_out, np.int16).reshape(-1, TOP_K),
              pol_prob=np.array(prob_out, np.float16).reshape(-1, TOP_K), result=np.array(result_out, np.int8))
     stats["positions"] = len(result_out)
@@ -210,6 +273,16 @@ def main():
     ap.add_argument("--eval-every", type=int, default=5, help="match against the starting net every N gens (0 = off)")
     ap.add_argument("--eval-games", type=int, default=64)
     ap.add_argument("--eval-sims", type=int, default=100)
+    ap.add_argument("--opponent", choices=["self", "stockfish"], default="self",
+                    help="play against itself, or against strength-limited Stockfish")
+    ap.add_argument("--stockfish-path", default="tools/stockfish_dl/stockfish/stockfish-windows-x86-64-universal.exe")
+    ap.add_argument("--stockfish-elo", type=int, default=1800, help="starting Stockfish level (UCI_Elo)")
+    ap.add_argument("--level-step", type=int, default=100,
+                    help="raise the level this much after a round where the bot scores over 60%%, lower under 40%%")
+    ap.add_argument("--stockfish-time", type=float, default=0.1, help="seconds per Stockfish move")
+    ap.add_argument("--teacher-nodes", type=int, default=20000,
+                    help="full-strength Stockfish search size for the policy target in its positions (0 = off)")
+    ap.add_argument("--sf-engines", type=int, default=2, help="Stockfish processes per worker (and as many teachers)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -244,11 +317,19 @@ def main():
     rng = np.random.default_rng(args.seed + state["gen"])
     cfg = {k: getattr(args, k) for k in ("parallel_games", "sims", "fast_sims", "full_prob", "temperature",
                                           "temp_plies", "resign", "no_resign_frac", "max_plies")}
+    vs_stockfish = args.opponent == "stockfish"
+    if vs_stockfish:
+        cfg.update(opponent="stockfish", sf_path=os.path.abspath(args.stockfish_path), sf_time=args.stockfish_time,
+                   sf_engines=args.sf_engines, teacher_nodes=args.teacher_nodes)
+        state.setdefault("sf_elo", args.stockfish_elo)
     log = open(os.path.join(run_dir, "log.jsonl"), "a")
     ctx = get_context("spawn")
 
     for gen in range(state["gen"] + 1, args.generations + 1):
         t0 = time.time()
+        if vs_stockfish:
+            cfg["sf_elo"] = state["sf_elo"]
+            print(f"generation {gen}: opponent Stockfish {cfg['sf_elo']}", flush=True)
         per_worker = [args.games // args.workers + (1 if w < args.games % args.workers else 0)
                       for w in range(args.workers)]
         jobs = [(w, latest, n, os.path.join(run_dir, "data", f"gen_{gen:05d}_w{w:02d}.npz"), cfg,
@@ -263,11 +344,28 @@ def main():
             print(f"generation {gen}: playing {args.games} games with {len(jobs)} workers", flush=True)
             with ctx.Pool(len(jobs)) as pool:
                 results = pool.starmap(play_games, jobs)
-        play = {k: sum(r[k] for r in results) for k in results[0] if k != "seconds"}
+        keys = {k for r in results for k in r if k != "seconds"}
+        play = {k: sum(r.get(k, 0) for r in results) for k in keys}
         play_time = time.time() - t0
         print(f"  played {play['games']} games ({play['white']} white / {play['draw']} draw / {play['black']} black, "
               f"avg {play['plies'] / max(1, play['games']):.0f} plies, {play['resigned']} resigned), "
               f"{play['positions']:,} positions in {play_time:.0f}s", flush=True)
+        level_entry = None
+        if vs_stockfish:
+            n = play.get("bot_wins", 0) + play.get("bot_draws", 0) + play.get("bot_losses", 0)
+            if n:
+                from .arena import elo_from_score  # arena imports this module, so import late
+
+                score = (play["bot_wins"] + 0.5 * play["bot_draws"]) / n
+                old = state["sf_elo"]
+                if score > 0.6:
+                    state["sf_elo"] = min(3190, old + args.level_step)
+                elif score < 0.4:
+                    state["sf_elo"] = max(1320, old - args.level_step)
+                level_entry = {"sf_elo": old, "score": score, "next_sf_elo": state["sf_elo"]}
+                print(f"  vs Stockfish {old}: {play['bot_wins']}W {play['bot_draws']}D {play['bot_losses']}L "
+                      f"(score {score:.3f}, performance about {old + elo_from_score(score):.0f}); "
+                      f"next level {state['sf_elo']}", flush=True)
 
         t1 = time.time()
         train = train_generation(args, model, opt, run_dir, gen, device, rng)
@@ -279,6 +377,8 @@ def main():
         save_checkpoint(latest, model, optimizer=opt.state_dict())
         entry = {"gen": gen, "play": play, "train": train, "play_seconds": play_time,
                  "train_seconds": time.time() - t1}
+        if level_entry:
+            entry["stockfish"] = level_entry
 
         if args.eval_every and gen % args.eval_every == 0:
             from .arena import run_match
