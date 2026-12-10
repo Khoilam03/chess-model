@@ -83,6 +83,10 @@ python -m chessnet.uci runs/selfplay/latest.pt
 
 ## How it works
 
+**[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)** explains the whole process in detail:
+board encoding, the network, both training stages, the search tree with a worked
+example, the losses, and where the time goes.
+
 | File | What it does |
 |---|---|
 | `chessnet/encoding.py` | Board → 14 packed 64-bit words, seen from the side to move; 1,880-move policy index |
