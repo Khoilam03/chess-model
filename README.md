@@ -107,6 +107,21 @@ python -m chessnet.play runs/selfplay/latest.pt --color white --sims 400
 python -m chessnet.uci runs/selfplay/latest.pt
 ```
 
+### Play in the browser
+
+The website's play page runs KF-bot entirely in the visitor's browser (onnxruntime-web
+plus a TypeScript port of the encoding and search). To publish a newer network:
+
+```
+pip install onnx onnxruntime
+python -m chessnet.export_web runs/selfplay/latest.pt --out web/kfbot.onnx --test web/kfbot_test.json
+```
+
+This writes the network as ONNX with float16 weights (about 15 MB) and checks it against
+PyTorch. Copy `web/kfbot.onnx` to the website's `public/kfbot/kfbot.onnx`, and run the
+website's `node scripts/check-kfbot.ts <path to kfbot_test.json>` to confirm that the
+browser code reads positions exactly as the Python code does.
+
 ## How it works
 
 **[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)** explains the whole process in detail:
@@ -122,5 +137,6 @@ example, the losses, and where the time goes.
 | `chessnet/mcts.py` | Batched PUCT search over many games at once, with tree reuse |
 | `chessnet/selfplay.py` | Self-play workers, replay window, training loop, evaluation |
 | `chessnet/arena.py` | Matches and Elo estimates against other nets, random play or Stockfish |
+| `chessnet/export_web.py` | Exports a checkpoint to ONNX for the website's in-browser play page |
 
 `machinelearning.py` and `board.ipynb` are the original random self-play environment.

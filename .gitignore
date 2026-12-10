@@ -13,3 +13,6 @@ runs/
 
 # Downloaded engines
 tools/
+
+# Browser exports (python -m chessnet.export_web)
+web/
