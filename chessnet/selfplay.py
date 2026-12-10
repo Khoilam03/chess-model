@@ -77,7 +77,7 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
 
     def live_games():
         snaps = []
-        for g in games[:3]:  # three boards per worker
+        for g in sorted(games, key=lambda g: g.id)[:3]:  # the three oldest games, so boards stay put
             bot_white = g.bot is None or g.bot == chess.WHITE
             bot_black = g.bot is None or g.bot == chess.BLACK
             snaps.append(game_snapshot(
@@ -134,7 +134,8 @@ def play_games(worker_id, checkpoint, num_games, out_path, cfg, seed):
     while started < num_games or games:
         while len(games) < cfg["parallel_games"] and started < num_games:
             bot = (chess.WHITE if started % 2 == 0 else chess.BLACK) if vs_stockfish else None
-            games.append(SimpleNamespace(board=chess.Board(), root=None, records=[], uci=[], bot=bot, eval=None,
+            games.append(SimpleNamespace(id=started, board=chess.Board(), root=None, records=[], uci=[], bot=bot,
+                                         eval=None,
                                          may_resign=rng.random() >= cfg["no_resign_frac"]))
             started += 1
         bot_turn = [g for g in games if g.bot is None or g.board.turn == g.bot]

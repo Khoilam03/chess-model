@@ -8,7 +8,7 @@ set PY=C:\Users\khoil\anaconda3\envs\chess\python.exe
 set PYTHONUNBUFFERED=1
 set MONTH=2019-01
 rem Stockfish level for the first round against it; later rounds adjust it automatically.
-set SF_START=1800
+set SF_START=2200
 set SF=tools\stockfish_dl\stockfish\stockfish-windows-x86-64-universal.exe
 set PGN=data\pgn\lichess_%MONTH%.pgn.zst
 if not exist data\pgn mkdir data\pgn
