@@ -1,6 +1,6 @@
-# How khoifriend learns chess
+# How KF-bot learns chess
 
-khoifriend is the bot's name; its code lives in the `chessnet` Python package.
+KF-bot (Khoi's Friend Bot) is the bot's name; its code lives in the `chessnet` Python package.
 
 This document explains, step by step, how this project turns a neural network that
 knows nothing into a chess player. Every number below is the actual setting used in

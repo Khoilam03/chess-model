@@ -1,6 +1,6 @@
 # chess-model
 
-**khoifriend** is a chess engine that learns in two stages on one consumer GPU
+**KF-bot** (Khoi's Friend Bot) is a chess engine that learns in two stages on one consumer GPU
 (the code is the `chessnet` package):
 
 1. **Supervised pretraining** on strong human games from the Lichess database: the
