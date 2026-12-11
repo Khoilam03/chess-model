@@ -9,6 +9,8 @@ set PYTHONUNBUFFERED=1
 set MONTH=2019-01
 rem Stockfish level for the first round against it; later rounds adjust it automatically.
 set SF_START=2200
+rem Learning rate for the Stockfish rounds: 2e-4 until round 36, lowered when strength plateaued.
+set LR=5e-5
 set SF=tools\stockfish_dl\stockfish\stockfish-windows-x86-64-universal.exe
 set PGN=data\pgn\lichess_%MONTH%.pgn.zst
 if not exist data\pgn mkdir data\pgn
@@ -40,7 +42,7 @@ if not exist %SF% (
 )
 
 call :log "training games against Stockfish (see runs\selfplay.log); runs until this window is closed"
-"%PY%" -m chessnet.selfplay --init runs\supervised\model.pt --run runs\selfplay --sup-data data\supervised --opponent stockfish --stockfish-path %SF% --stockfish-elo %SF_START% >> runs\selfplay.log 2>&1 || goto :fail
+"%PY%" -m chessnet.selfplay --init runs\supervised\model.pt --run runs\selfplay --sup-data data\supervised --opponent stockfish --stockfish-path %SF% --stockfish-elo %SF_START% --lr %LR% >> runs\selfplay.log 2>&1 || goto :fail
 call :log "training finished all generations"
 exit /b 0
 
