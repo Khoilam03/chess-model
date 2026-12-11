@@ -279,7 +279,8 @@ def main():
     ap.add_argument("--stockfish-elo", type=int, default=1800, help="starting Stockfish level (UCI_Elo)")
     ap.add_argument("--level-step", type=int, default=100,
                     help="raise the level this much after a round where the bot scores over 60%%, lower under 40%%")
-    ap.add_argument("--stockfish-time", type=float, default=0.1, help="seconds per Stockfish move")
+    ap.add_argument("--stockfish-time", type=float, default=0.3,
+                    help="seconds per Stockfish move (rounds 1-10 of the first run used 0.1)")
     ap.add_argument("--teacher-nodes", type=int, default=20000,
                     help="full-strength Stockfish search size for the policy target in its positions (0 = off)")
     ap.add_argument("--sf-engines", type=int, default=2, help="Stockfish processes per worker (and as many teachers)")
